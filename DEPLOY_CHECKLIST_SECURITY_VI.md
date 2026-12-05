@@ -1,0 +1,14 @@
+# Checklist SECURITY SHIELD
+- [ ] GitHub repository Private.
+- [ ] Streamlit Cloud Sharing = Only specific people.
+- [ ] Chỉ mời email được phép.
+- [ ] Thêm Secrets theo file mẫu.
+- [ ] Không commit API key hoặc secrets thật.
+- [ ] App từ chối chạy nếu security mode/access không strict/private.
+- [ ] Upload TIFF thử nghiệm.
+- [ ] Không đồng ý checkbox: AI không chạy.
+- [ ] Đồng ý checkbox: chỉ preview/crop được gửi AI.
+- [ ] Nút XÓA PHIÊN reset uploader và dữ liệu session.
+- [ ] Kiểm tra hai phiên trình duyệt không lẫn dữ liệu.
+- [ ] Kiểm tra logs không có API key/ảnh/pixel.
+- [ ] Test RAM với file 100–500 MB.
