@@ -51,14 +51,12 @@ def convert_to_cmyk_smart(img_rgb, uploaded_icc, gcr_pct):
         except Exception as e:
             st.sidebar.error(f"Lỗi đọc file ICC: {e}. Đã chuyển về chế độ GCR thông minh.")
 
-    # Chuyển đổi RGB -> CMYK với GCR trễ (chỉ tạo K ở vùng tối để giữ độ trong)
     rgb = np.array(img_rgb, dtype=np.float32) / 255.0
     C = 1.0 - rgb[:, :, 0]
     M = 1.0 - rgb[:, :, 1]
     Y = 1.0 - rgb[:, :, 2]
 
     K_base = np.minimum(np.minimum(C, M), Y)
-    # Chỉ bắt đầu tạo kênh K khi độ tối vượt ngưỡng 0.25 (25%) giúp vùng sáng cực trong
     K_delayed = np.clip((K_base - 0.25) / 0.75, 0.0, 1.0)
     K = (K_delayed ** 1.2) * (gcr_pct / 100.0)
 
@@ -81,41 +79,31 @@ def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow
 
     C, M, Y, K = C_raw.copy(), M_raw.copy(), Y_raw.copy(), K_raw.copy()
 
-    # 1. Lọc sạch kênh màu rác gây đục màu
     if c_cyan:
         cyan_mask = (C > 90) & (Y < 60)
         M = np.where(cyan_mask, M * 0.05, M)
-        # Xóa hẳn hạt K lấm tấm ở vùng nền Cyan sáng (C < 210)
         K = np.where(cyan_mask & (C < 210), 0, K)
 
     if c_yellow:
         yellow_mask = (Y > 70) & (C < 110)
         C = np.where(yellow_mask, 0, C)
-        # Xóa hạt K mờ trên bề mặt vàng sáng (M < 120) để vàng ánh kim rực rỡ
         K = np.where(yellow_mask & (M < 120), 0, K)
 
-    # 2. Áp đường cong S-Curve kết hợp bù Dot Gain (Giữ sáng trong, tối sâu)
     def apply_clear_curve(channel, is_black=False):
         pct = (channel / 255.0) * 100.0
-        
-        # Loại bỏ nhiễu hạt siêu mờ (< 1.5%) để không tạo sương mù toàn ảnh
         clean_mask = pct >= 1.5
         x = pct / 100.0
 
-        # Bù Dot Gain vùng trung tính
         if not is_black and d_gain > 0:
             gamma = np.log((50.0 - d_gain) / 100.0) / np.log(0.5)
             x = np.power(x, gamma)
 
-        # Tăng tương phản S-curve để khử mù
         if contrast_pct > 0:
             c_factor = (contrast_pct / 100.0) * 1.5
             x = x - c_factor * np.sin(2 * np.pi * x) / (2 * np.pi)
             x = np.clip(x, 0.0, 1.0)
 
         pct_curved = np.where(clean_mask, x * 100.0, 0.0)
-        
-        # Kẹp Min Dot và Max Dot
         pct_curved = np.where(clean_mask & (pct_curved < min_d), min_d, pct_curved)
         pct_curved = np.clip(pct_curved, 0, max_d)
         return (pct_curved / 100.0) * 255.0
@@ -125,7 +113,6 @@ def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow
     Y = apply_clear_curve(Y, is_black=False)
     K = apply_clear_curve(K, is_black=True)
 
-    # 3. Khống chế Tổng lượng mực (TAC)
     total_ink = ((C + M + Y + K) / 255.0) * 100.0
     over_tac = total_ink > tac_max
     if np.any(over_tac):
@@ -154,7 +141,6 @@ def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow
     return Image.fromarray(processed_data, mode="CMYK"), processed_data, errors
 
 def cmyk_to_srgb_preview(cmyk_img, uploaded_icc):
-    # Hiển thị xem trước chuẩn màu trên màn hình web thay vì hàm convert mặc định bị xỉn
     if uploaded_icc is not None:
         try:
             cmyk_profile = ImageCms.ImageCmsProfile(io.BytesIO(uploaded_icc.getvalue()))
@@ -167,7 +153,6 @@ def cmyk_to_srgb_preview(cmyk_img, uploaded_icc):
         except Exception:
             pass
     
-    # Công thức mô phỏng hiển thị CMYK -> RGB tươi sáng sát thực tế in trên giấy tráng phủ
     arr = np.array(cmyk_img, dtype=np.float32) / 255.0
     C, M, Y, K = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
     R = (1.0 - C) * (1.0 - K)
@@ -225,3 +210,17 @@ if uploaded_file is not None:
             st.image(generate_error_overlay(rgb_img, errors["final_min_dot"], errors["final_tac"]), use_container_width=True)
 
     with tab2:
+        st.subheader("Kiểm tra mật độ hạt tram trên từng trục bản in")
+        c_col, m_col, y_col, k_col = st.columns(4)
+        channels = [
+            (c_col, "Trục Cyan (C)", cmyk_arr[:, :, 0], [0, 255, 255]),
+            (m_col, "Trục Magenta (M)", cmyk_arr[:, :, 1], [255, 0, 255]),
+            (y_col, "Trục Yellow (Y)", cmyk_arr[:, :, 2], [255, 255, 0]),
+            (k_col, "Trục Black (K)", cmyk_arr[:, :, 3], [0, 0, 0]),
+        ]
+        for col, title, ch_data, color_rgb in channels:
+            with col:
+                plate = np.ones((ch_data.shape[0], ch_data.shape[1], 3), dtype=np.uint8) * 255
+                ratio = ch_data[:, :, None] / 255.0
+                plate = (plate * (1 - ratio) + np.array(color_rgb) * ratio).astype(np.uint8)
+                max_pct = np.max(ch_data) / 255.0 * 100
