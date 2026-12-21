@@ -186,6 +186,25 @@ if uploaded_file is not None:
         )
         preview_rgb = cmyk_to_srgb_preview(cmyk_result, icc_file)
 
+    # --- NÚT TẢI FILE TIFF (ĐẶT NGAY TRÊN ĐẦU ĐỂ DỄ THẤY) ---
+    buf = io.BytesIO()
+    cmyk_result.save(
+        buf,
+        format="TIFF",
+        compression="tiff_lzw",
+        dpi=(dpi_val, dpi_val)
+    )
+
+    st.download_button(
+        label="⬇️ TẢI XUỐNG FILE TIFF CHUẨN IN FLEXO (CMYK - NÉN LZW)",
+        data=buf.getvalue(),
+        file_name=f"{uploaded_file.name.rsplit('.', 1)[0]}_FLEXO_PRO.tif",
+        mime="image/tiff",
+        type="primary",
+        use_container_width=True
+    )
+
+    st.markdown("---")
     tab1, tab2 = st.tabs(["🎨 So sánh Độ Trong & Cảnh báo Lỗi", "🔍 Soi Tách Bản 4 Trục (C-M-Y-K)"])
 
     with tab1:
@@ -216,11 +235,3 @@ if uploaded_file is not None:
             (c_col, "Trục Cyan (C)", cmyk_arr[:, :, 0], [0, 255, 255]),
             (m_col, "Trục Magenta (M)", cmyk_arr[:, :, 1], [255, 0, 255]),
             (y_col, "Trục Yellow (Y)", cmyk_arr[:, :, 2], [255, 255, 0]),
-            (k_col, "Trục Black (K)", cmyk_arr[:, :, 3], [0, 0, 0]),
-        ]
-        for col, title, ch_data, color_rgb in channels:
-            with col:
-                plate = np.ones((ch_data.shape[0], ch_data.shape[1], 3), dtype=np.uint8) * 255
-                ratio = ch_data[:, :, None] / 255.0
-                plate = (plate * (1 - ratio) + np.array(color_rgb) * ratio).astype(np.uint8)
-                max_pct = np.max(ch_data) / 255.0 * 100
