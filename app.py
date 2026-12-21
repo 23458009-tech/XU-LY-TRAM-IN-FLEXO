@@ -3,37 +3,38 @@ from PIL import Image, ImageCms
 import numpy as np
 import io
 
-st.set_page_config(page_title="Flexo Prepress Pro - ICC & Cảnh báo lỗi", layout="wide")
+st.set_page_config(page_title="Flexo Prepress Pro - Tối ưu Độ Trong & Sắc Nét", layout="wide")
 
 st.title("🖨️ Hệ thống Kiểm tra Chế bản & Xuất TIFF Flexo 4 Màu (Pro)")
-st.markdown("Tích hợp **GCR tạo kênh K chuẩn Flexo**, lọc kênh màu rác, bù trừ **Dot Gain**, **cảnh báo vùng lỗi** và xuất **`.tif` CMYK (LZW)**.")
+st.markdown("Tối ưu độ trong trẻo màu sắc, khóa kênh K vùng sáng, bù trừ **Dot Gain** và xuất **`.tif` CMYK (LZW)**.")
 
 # --- SIDEBAR: CẤU HÌNH ICC & THÔNG SỐ FLEXO ---
 st.sidebar.header("1. Hồ sơ màu & Tách kênh K")
 icc_file = st.sidebar.file_uploader(
     "Tải lên file ICC CMYK (VD: CoatedFOGRA39.icc)", 
     type=["icc", "icm"],
-    help="Nếu bỏ trống, hệ thống dùng thuật toán GCR tự động bên dưới."
+    help="Khuyên dùng CoatedFOGRA39.icc để chuyển đổi màu chuẩn nhất."
 )
 gcr_strength = st.sidebar.slider(
-    "Độ đậm kênh Đen tự động - GCR (%)", 
-    min_value=0, max_value=100, value=70,
-    help="Tăng chỉ số này để trích xuất nhiều độ sâu từ 3 màu CMY sang trục K (chỉ áp dụng khi không dùng file ICC)."
+    "Độ sâu kênh Đen vùng tối - GCR (%)", 
+    min_value=0, max_value=100, value=75,
+    help="Chỉ tác động vào vùng tối sâu, không làm đục vùng sáng."
 )
 
 st.sidebar.header("2. Thông số Kỹ thuật Flexo")
-min_dot = st.sidebar.slider("Hạt tram tối thiểu - Min Dot (%)", 1, 8, 3, help="Chống gãy chân tram trên bản Polymer")
-max_dot = st.sidebar.slider("Hạt tram tối đa - Max Dot (%)", 80, 98, 88, help="Chống bết mực vùng tối")
-dot_gain = st.sidebar.slider("Bù trừ phình tram - Dot Gain (%)", 0, 20, 10, help="Giảm mật độ vùng trung tính (50%)")
+min_dot = st.sidebar.slider("Hạt tram tối thiểu - Min Dot (%)", 1, 6, 3, help="Chống gãy chân tram trên bản Polymer")
+max_dot = st.sidebar.slider("Hạt tram tối đa - Max Dot (%)", 82, 98, 90, help="Chống bết mực vùng tối")
+dot_gain = st.sidebar.slider("Bù trừ phình tram - Dot Gain (%)", 0, 20, 8, help="Giảm mật độ vùng trung tính (50%)")
 tac_limit = st.sidebar.slider("Giới hạn tổng mực - TAC (%)", 220, 300, 260, help="Tổng C+M+Y+K tối đa cho phép")
 
-st.sidebar.header("3. Tối ưu kênh & Xuất file")
-clean_cyan = st.sidebar.checkbox("Làm sạch nền Xanh Cyan (Khử M thừa)", value=True)
-clean_yellow = st.sidebar.checkbox("Làm sạch khối Vàng/Đỏ (Khử C thừa)", value=True)
+st.sidebar.header("3. Tăng độ trong & Xuất file")
+contrast_boost = st.sidebar.slider("Tăng độ trong & Tương phản (%)", 0, 30, 12, help="Khử lớp sương mù xám khi chuyển sang CMYK")
+clean_cyan = st.sidebar.checkbox("Làm sạch nền Xanh Cyan (Khử M, K thừa)", value=True)
+clean_yellow = st.sidebar.checkbox("Làm sạch khối Vàng/Đỏ (Khử C, K thừa)", value=True)
 dpi_val = st.sidebar.number_input("Độ phân giải xuất (DPI)", min_value=150, max_value=600, value=300)
 
-# --- HÀM CHUYỂN ĐỔI ICC & GCR ---
-def convert_to_cmyk_with_icc(img_rgb, uploaded_icc, gcr_pct):
+# --- HÀM CHUYỂN ĐỔI ICC & GCR THÔNG MINH ---
+def convert_to_cmyk_smart(img_rgb, uploaded_icc, gcr_pct):
     if uploaded_icc is not None:
         try:
             srgb_profile = ImageCms.createProfile("sRGB")
@@ -48,16 +49,18 @@ def convert_to_cmyk_with_icc(img_rgb, uploaded_icc, gcr_pct):
             )
             return ImageCms.applyTransform(img_rgb, transform), True
         except Exception as e:
-            st.sidebar.error(f"Lỗi đọc file ICC: {e}. Đã chuyển về chế độ GCR tự động.")
+            st.sidebar.error(f"Lỗi đọc file ICC: {e}. Đã chuyển về chế độ GCR thông minh.")
 
-    # Chuyển đổi RGB -> CMYK có tích hợp GCR tạo kênh K rõ nét
+    # Chuyển đổi RGB -> CMYK với GCR trễ (chỉ tạo K ở vùng tối để giữ độ trong)
     rgb = np.array(img_rgb, dtype=np.float32) / 255.0
     C = 1.0 - rgb[:, :, 0]
     M = 1.0 - rgb[:, :, 1]
     Y = 1.0 - rgb[:, :, 2]
 
     K_base = np.minimum(np.minimum(C, M), Y)
-    K = K_base * (gcr_pct / 100.0)
+    # Chỉ bắt đầu tạo kênh K khi độ tối vượt ngưỡng 0.25 (25%) giúp vùng sáng cực trong
+    K_delayed = np.clip((K_base - 0.25) / 0.75, 0.0, 1.0)
+    K = (K_delayed ** 1.2) * (gcr_pct / 100.0)
 
     denom = np.maximum(1.0 - K, 1e-5)
     C = np.clip((C - K) / denom, 0.0, 1.0)
@@ -67,41 +70,60 @@ def convert_to_cmyk_with_icc(img_rgb, uploaded_icc, gcr_pct):
     cmyk_arr = (np.stack([C, M, Y, K], axis=-1) * 255.0).astype(np.uint8)
     return Image.fromarray(cmyk_arr, mode="CMYK"), False
 
-def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow):
+def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow, contrast_pct):
     raw_data = np.array(cmyk_img, dtype=np.float32)
     C_raw, M_raw, Y_raw, K_raw = raw_data[:, :, 0], raw_data[:, :, 1], raw_data[:, :, 2], raw_data[:, :, 3]
 
-    # Quét cảnh báo lỗi TRƯỚC khi sửa
     raw_pct = (raw_data / 255.0) * 100.0
     raw_tac = np.sum(raw_pct, axis=-1)
-    raw_min_dot_error = np.any((raw_pct > 0.2) & (raw_pct < min_d), axis=-1)
+    raw_min_dot_error = np.any((raw_pct > 0.5) & (raw_pct < min_d), axis=-1)
     raw_tac_error = raw_tac > tac_max
 
     C, M, Y, K = C_raw.copy(), M_raw.copy(), Y_raw.copy(), K_raw.copy()
 
-    # 1. Lọc kênh màu rác (Giữ lại kênh K để tạo chiều sâu)
+    # 1. Lọc sạch kênh màu rác gây đục màu
     if c_cyan:
-        cyan_mask = (C > 100) & (Y < 50)
-        M = np.where(cyan_mask, M * 0.1, M)
+        cyan_mask = (C > 90) & (Y < 60)
+        M = np.where(cyan_mask, M * 0.05, M)
+        # Xóa hẳn hạt K lấm tấm ở vùng nền Cyan sáng (C < 210)
+        K = np.where(cyan_mask & (C < 210), 0, K)
 
     if c_yellow:
-        yellow_mask = (Y > 80) & (C < 100)
+        yellow_mask = (Y > 70) & (C < 110)
         C = np.where(yellow_mask, 0, C)
+        # Xóa hạt K mờ trên bề mặt vàng sáng (M < 120) để vàng ánh kim rực rỡ
+        K = np.where(yellow_mask & (M < 120), 0, K)
 
-    # 2. Áp đường cong Curves bù Dot Gain
-    def apply_curve(channel):
+    # 2. Áp đường cong S-Curve kết hợp bù Dot Gain (Giữ sáng trong, tối sâu)
+    def apply_clear_curve(channel, is_black=False):
         pct = (channel / 255.0) * 100.0
-        non_zero = pct > 0.2
-        gamma = np.log((50.0 - d_gain) / 100.0) / np.log(0.5)
-        pct_curved = np.where(non_zero, 100.0 * ((pct / 100.0) ** gamma), 0.0)
-        pct_curved = np.where(non_zero & (pct_curved < min_d), min_d, pct_curved)
+        
+        # Loại bỏ nhiễu hạt siêu mờ (< 1.5%) để không tạo sương mù toàn ảnh
+        clean_mask = pct >= 1.5
+        x = pct / 100.0
+
+        # Bù Dot Gain vùng trung tính
+        if not is_black and d_gain > 0:
+            gamma = np.log((50.0 - d_gain) / 100.0) / np.log(0.5)
+            x = np.power(x, gamma)
+
+        # Tăng tương phản S-curve để khử mù
+        if contrast_pct > 0:
+            c_factor = (contrast_pct / 100.0) * 1.5
+            x = x - c_factor * np.sin(2 * np.pi * x) / (2 * np.pi)
+            x = np.clip(x, 0.0, 1.0)
+
+        pct_curved = np.where(clean_mask, x * 100.0, 0.0)
+        
+        # Kẹp Min Dot và Max Dot
+        pct_curved = np.where(clean_mask & (pct_curved < min_d), min_d, pct_curved)
         pct_curved = np.clip(pct_curved, 0, max_d)
         return (pct_curved / 100.0) * 255.0
 
-    C = apply_curve(C)
-    M = apply_curve(M)
-    Y = apply_curve(Y)
-    K = apply_curve(K)
+    C = apply_clear_curve(C, is_black=False)
+    M = apply_clear_curve(M, is_black=False)
+    Y = apply_clear_curve(Y, is_black=False)
+    K = apply_clear_curve(K, is_black=True)
 
     # 3. Khống chế Tổng lượng mực (TAC)
     total_ink = ((C + M + Y + K) / 255.0) * 100.0
@@ -117,7 +139,7 @@ def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow
     
     final_pct = (processed_data.astype(np.float32) / 255.0) * 100.0
     final_tac = np.sum(final_pct, axis=-1)
-    final_min_dot_error = np.any((final_pct > 0.2) & (final_pct < min_d), axis=-1)
+    final_min_dot_error = np.any((final_pct > 0.5) & (final_pct < min_d), axis=-1)
     final_tac_error = final_tac > (tac_max + 0.5)
 
     errors = {
@@ -130,6 +152,28 @@ def process_flexo_cmyk(cmyk_img, min_d, max_d, d_gain, tac_max, c_cyan, c_yellow
     }
 
     return Image.fromarray(processed_data, mode="CMYK"), processed_data, errors
+
+def cmyk_to_srgb_preview(cmyk_img, uploaded_icc):
+    # Hiển thị xem trước chuẩn màu trên màn hình web thay vì hàm convert mặc định bị xỉn
+    if uploaded_icc is not None:
+        try:
+            cmyk_profile = ImageCms.ImageCmsProfile(io.BytesIO(uploaded_icc.getvalue()))
+            srgb_profile = ImageCms.createProfile("sRGB")
+            transform = ImageCms.buildTransformFromOpenProfiles(
+                cmyk_profile, srgb_profile, "CMYK", "RGB",
+                renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC
+            )
+            return ImageCms.applyTransform(cmyk_img, transform)
+        except Exception:
+            pass
+    
+    # Công thức mô phỏng hiển thị CMYK -> RGB tươi sáng sát thực tế in trên giấy tráng phủ
+    arr = np.array(cmyk_img, dtype=np.float32) / 255.0
+    C, M, Y, K = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
+    R = (1.0 - C) * (1.0 - K)
+    G = (1.0 - M) * (1.0 - K)
+    B = (1.0 - Y) * (1.0 - K)
+    return Image.fromarray((np.stack([R, G, B], axis=-1) * 255.0).astype(np.uint8))
 
 def generate_error_overlay(base_rgb, min_dot_mask, tac_mask):
     gray = np.array(base_rgb.convert("L"), dtype=np.float32) * 0.4 + 150
@@ -150,82 +194,34 @@ if uploaded_file is not None:
     else:
         rgb_img = raw_img.convert("RGB")
 
-    with st.spinner("Đang phân tích và tách màu Flexo..."):
-        cmyk_initial, used_icc = convert_to_cmyk_with_icc(rgb_img, icc_file, gcr_strength)
+    with st.spinner("Đang tối ưu độ trong và tách màu Flexo..."):
+        cmyk_initial, used_icc = convert_to_cmyk_smart(rgb_img, icc_file, gcr_strength)
         cmyk_result, cmyk_arr, errors = process_flexo_cmyk(
-            cmyk_initial, min_dot, max_dot, dot_gain, tac_limit, clean_cyan, clean_yellow
+            cmyk_initial, min_dot, max_dot, dot_gain, tac_limit, clean_cyan, clean_yellow, contrast_boost
         )
+        preview_rgb = cmyk_to_srgb_preview(cmyk_result, icc_file)
 
-    if used_icc:
-        st.success("✅ Đã áp dụng thành công hồ sơ màu ICC Profile chuẩn!")
-    else:
-        st.info(f"ℹ️ Đang tách kênh bằng thuật toán GCR tự động (Độ đậm kênh K: {gcr_strength}%).")
-
-    tab1, tab2 = st.tabs(["🚨 Bản đồ Cảnh báo Lỗi Chế bản", "🔍 Soi Tách Bản 4 Trục (C-M-Y-K)"])
+    tab1, tab2 = st.tabs(["🎨 So sánh Độ Trong & Cảnh báo Lỗi", "🔍 Soi Tách Bản 4 Trục (C-M-Y-K)"])
 
     with tab1:
-        st.markdown(f"""
-        **Chú giải bản đồ nhiệt kiểm tra lỗi:**
-        * 🟦 **Màu Xanh dương:** Vùng có hạt tram quá nhỏ (`0.2% – {min_dot}%`), dễ bị gãy chân tram.
-        * 🟥 **Màu Đỏ rực:** Vùng vượt tổng lượng mực cho phép (`> {tac_limit}%`), dễ bị bết mực.
-        """)
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("1. Ảnh Gốc (RGB)")
+            st.image(rgb_img, use_container_width=True)
+        with c2:
+            st.subheader("2. Mô phỏng Màu In Flexo (Đã khử mù)")
+            st.image(preview_rgb, use_container_width=True)
+
+        st.markdown("---")
+        st.subheader("🚨 Bản đồ Cảnh báo Lỗi Chế bản")
+        st.markdown(f"🟦 **Xanh dương:** Tram quá nhỏ (`0.5% – {min_dot}%`) dễ gãy chân tram | 🟥 **Đỏ rực:** Vượt tổng mực (`> {tac_limit}%`) dễ bết màu.")
 
         col_err1, col_err2 = st.columns(2)
         with col_err1:
-            st.subheader(f"Trước xử lý (Max TAC: {errors['max_tac_before']:.1f}%)")
-            err_img_before = generate_error_overlay(rgb_img, errors["raw_min_dot"], errors["raw_tac"])
-            st.image(err_img_before, use_container_width=True)
-            
-            pct_dot_err = np.mean(errors["raw_min_dot"]) * 100
-            pct_tac_err = np.mean(errors["raw_tac"]) * 100
-            st.warning(f"Phát hiện: **{pct_dot_err:.2f}%** diện tích dính tram nhỏ <{min_dot}% | **{pct_tac_err:.2f}%** diện tích vượt mức TAC.")
-
+            st.caption(f"Trước xử lý (Max TAC: {errors['max_tac_before']:.1f}%)")
+            st.image(generate_error_overlay(rgb_img, errors["raw_min_dot"], errors["raw_tac"]), use_container_width=True)
         with col_err2:
-            st.subheader(f"Sau xử lý Flexo (Max TAC: {errors['max_tac_after']:.1f}%)")
-            err_img_after = generate_error_overlay(rgb_img, errors["final_min_dot"], errors["final_tac"])
-            st.image(err_img_after, use_container_width=True)
-            st.success("Đã tự động nâng chân tram an toàn và nén tổng lượng mực về ngưỡng cho phép!")
-
-        st.markdown("---")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.subheader("Ảnh Gốc (RGB)")
-            st.image(rgb_img, use_container_width=True)
-        with c2:
-            st.subheader("Mô phỏng Màu In Thực Tế (CMYK)")
-            st.image(cmyk_result.convert("RGB"), use_container_width=True)
+            st.caption(f"Sau xử lý Flexo (Max TAC: {errors['max_tac_after']:.1f}%)")
+            st.image(generate_error_overlay(rgb_img, errors["final_min_dot"], errors["final_tac"]), use_container_width=True)
 
     with tab2:
-        st.subheader("Kiểm tra mật độ hạt tram trên từng trục bản in")
-        c_col, m_col, y_col, k_col = st.columns(4)
-        channels = [
-            (c_col, "Trục Cyan (C)", cmyk_arr[:, :, 0], [0, 255, 255]),
-            (m_col, "Trục Magenta (M)", cmyk_arr[:, :, 1], [255, 0, 255]),
-            (y_col, "Trục Yellow (Y)", cmyk_arr[:, :, 2], [255, 255, 0]),
-            (k_col, "Trục Black (K)", cmyk_arr[:, :, 3], [0, 0, 0]),
-        ]
-        for col, title, ch_data, color_rgb in channels:
-            with col:
-                plate = np.ones((ch_data.shape[0], ch_data.shape[1], 3), dtype=np.uint8) * 255
-                ratio = ch_data[:, :, None] / 255.0
-                plate = (plate * (1 - ratio) + np.array(color_rgb) * ratio).astype(np.uint8)
-                max_pct = np.max(ch_data) / 255.0 * 100
-                st.image(plate, caption=f"{title} (Max: {max_pct:.1f}%)", use_container_width=True)
-
-    # --- XUẤT FILE TIFF ---
-    st.markdown("---")
-    buf = io.BytesIO()
-    cmyk_result.save(
-        buf,
-        format="TIFF",
-        compression="tiff_lzw",
-        dpi=(dpi_val, dpi_val)
-    )
-
-    st.download_button(
-        label="⬇️ Tải xuống file TIFF chuẩn In Flexo (CMYK - Nén LZW)",
-        data=buf.getvalue(),
-        file_name=f"{uploaded_file.name.rsplit('.', 1)[0]}_FLEXO_PRO.tif",
-        mime="image/tiff",
-        type="primary"
-    )
